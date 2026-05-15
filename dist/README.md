@@ -45,17 +45,21 @@ Important timing:
 
 Start hook:
 - Summarize the user's current requested work.
+- Decide whether the request needs an issue. Create or claim an issue only for substantive code, documentation, design, research, or project work that should be tracked across turns.
+- Do not create or claim an issue for questions, explanations, git-only operations like committing or checking status, deploys, command runs, environment checks, status updates, or other operational prompts where there is no new trackable work item.
+- If the request does not need an issue, skip the remaining Start hook steps and record that there is no issue id for the current prompt/response cycle.
 - Run `bun issues/search.ts --query "<summary of the work>"`.
 - If a relevant issue exists, read it with `bun issues/get.ts --id <id>`.
-- If no relevant issue exists, create one with `bun issues/create.ts --json '{"title":"...","description":"...","labels":["agent"]}'`.
+- If no relevant issue exists and the request needs an issue, create one with `bun issues/create.ts --json '{"title":"...","description":"...","labels":["agent"]}'`.
 - Claim the selected or created issue with `bun issues/start.ts --id <id> --agent "<agent-name>"`.
 - If `start.ts` says the issue is already locked, choose or create a different issue unless the lock has expired.
 - Keep the selected or created issue id available for the current prompt/response cycle.
 
 Stop hook:
+- If no issue id was selected for the current prompt/response cycle, do not create, update, or stop an issue.
 - Release the lock with `bun issues/stop.ts --id <id> --json '{...}'`.
 - Put any final status, notes, or changed fields in the JSON passed to `stop.ts`.
-- Create follow-up issues with `bun issues/create.ts` when new work is discovered.
+- Create follow-up issues with `bun issues/create.ts` only when new trackable work is discovered.
 - Keep issue JSON concise and useful for future agents.
 
 All command output is JSON. Prefer the word "issue" over "task".
