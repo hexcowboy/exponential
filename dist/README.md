@@ -31,21 +31,25 @@ The first `create.ts` or `search.ts` run installs local embedding runtime files 
 
 ## Install An AI Agent Hook
 
-Give this prompt to an AI coding agent to make it install pre/post conversation hooks in your agent environment:
+Give this prompt to an AI coding agent to make it install Start/Stop hooks in your agent environment:
 
 ```text
-Install a new pre-conversation and post-conversation hook for this repo.
+Install new Start and Stop hooks for this repo.
 
 The repo has local issue scripts in ./issues. Use those scripts to track work.
 
-Pre-conversation hook:
-- Summarize the requested work.
+Important timing:
+- The Start hook must run before handling each user message/prompt, not only when a brand-new chat conversation begins.
+- The Stop hook must run after the agent finishes responding to each user message/prompt, not only when the whole chat conversation ends.
+
+Start hook:
+- Summarize the user's current requested work.
 - Run `bun issues/search.ts --query "<summary of the work>"`.
 - If a relevant issue exists, read it with `bun issues/get.ts --id <id>`.
 - If no relevant issue exists, create one with `bun issues/create.ts --json '{"title":"...","description":"...","labels":["agent"]}'`.
-- Keep the selected or created issue id available for the session.
+- Keep the selected or created issue id available for the current prompt/response cycle.
 
-Post-conversation hook:
+Stop hook:
 - Update the selected issue with current status, notes, or changed fields using `bun issues/update.ts --id <id> --json '{...}'`.
 - Create follow-up issues with `bun issues/create.ts` when new work is discovered.
 - Keep issue JSON concise and useful for future agents.
