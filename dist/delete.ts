@@ -6832,11 +6832,13 @@ var import__2020 = __toESM(require_2020(), 1);
 import { createHash, randomBytes } from "crypto";
 import { existsSync } from "fs";
 import { mkdir, readdir, readFile, rm, writeFile } from "fs/promises";
+import { hostname } from "os";
 import { basename, dirname, join, resolve } from "path";
 import { fileURLToPath } from "url";
 var MODEL_ID = "BAAI/bge-small-en-v1.5";
 var QUERY_PREFIX = "Represent this sentence for searching relevant passages: ";
 var DEFAULT_LIMIT = 5;
+var DEFAULT_LOCK_TTL_HOURS = 8;
 var currentFile = fileURLToPath(import.meta.url);
 var here = dirname(currentFile);
 var extractorPromise;
@@ -6862,6 +6864,12 @@ async function runCliCommand(command, argv = process.argv.slice(2)) {
         return;
       case "update":
         await printJson(await updateIssue(root, requireId(args), await readInputObject(args)));
+        return;
+      case "start":
+        await printJson(await startIssue(root, requireId(args), args));
+        return;
+      case "stop":
+        await printJson(await stopIssue(root, requireId(args), await optionalInputObject(args)));
         return;
       case "search":
         await printJson(await searchCommand(root, args));
@@ -6965,6 +6973,60 @@ async function updateIssue(root, id, patch) {
   await upsertEmbedding(root, issue);
   return { issue };
 }
+async function startIssue(root, id, args) {
+  await ensureRoot(root);
+  const agent = stringFlag(args.flags.agent) ?? defaultAgent();
+  const ttlHours = numberFlag(args.flags["ttl-hours"], DEFAULT_LOCK_TTL_HOURS);
+  if (ttlHours <= 0) {
+    throw new CliError("--ttl-hours must be greater than 0.");
+  }
+  const issue = await readIssue(root, id);
+  const staleLock = await activeOrStaleLock(root, id);
+  if (staleLock.active && staleLock.lock) {
+    throw new CliError(`Issue is already locked by ${staleLock.lock.agent} until ${staleLock.lock.expiresAt}.`, staleLock.lock);
+  }
+  if (staleLock.lock) {
+    await rm(lockPath(root, id), { force: true });
+  }
+  const now = new Date;
+  const lock = {
+    issueId: id,
+    agent,
+    acquiredAt: now.toISOString(),
+    expiresAt: new Date(now.getTime() + ttlHours * 60 * 60 * 1000).toISOString(),
+    ttlHours
+  };
+  try {
+    await writeFile(lockPath(root, id), `${JSON.stringify(lock, null, 2)}
+`, { flag: "wx" });
+  } catch (error) {
+    if (error && typeof error === "object" && "code" in error && error.code === "EEXIST") {
+      const existing = await readLock(root, id);
+      throw new CliError(`Issue is already locked by ${existing?.agent ?? "another agent"}.`, existing);
+    }
+    throw error;
+  }
+  const updated = await writeMergedIssue(root, issue, {
+    status: "in_progress",
+    assignee: agent
+  });
+  return {
+    issue: updated,
+    lock,
+    replacedExpiredLock: Boolean(staleLock.lock)
+  };
+}
+async function stopIssue(root, id, patch) {
+  await ensureRoot(root);
+  const issue = await readIssue(root, id);
+  const releasedLock = await readLock(root, id);
+  await rm(lockPath(root, id), { force: true });
+  const updated = patch ? await writeMergedIssue(root, issue, patch) : issue;
+  return {
+    issue: updated,
+    releasedLock
+  };
+}
 async function searchCommand(root, args) {
   await ensureRoot(root);
   const input = await optionalInputObject(args);
@@ -6983,6 +7045,7 @@ async function deleteIssue(root, id) {
   await ensureRoot(root);
   const issue = await readIssue(root, id);
   await rm(issuePath(root, id), { force: true });
+  await rm(lockPath(root, id), { force: true });
   const index = await readEmbeddingIndex(root);
   index.issues = index.issues.filter((record) => record.issueId !== id);
   await writeEmbeddingIndex(root, index);
@@ -7052,6 +7115,20 @@ async function upsertEmbedding(root, issue) {
     issues: [...others, record]
   };
   await writeEmbeddingIndex(root, next);
+}
+async function writeMergedIssue(root, existing, patch) {
+  const issue = {
+    ...existing,
+    ...patch,
+    $schema: existing.$schema || "../schema.json",
+    id: existing.id,
+    createdAt: existing.createdAt,
+    updatedAt: new Date().toISOString()
+  };
+  await validateIssue(root, issue);
+  await writeIssue(root, issue);
+  await upsertEmbedding(root, issue);
+  return issue;
 }
 async function embeddingRecord(issue, contentHash) {
   return {
@@ -7133,7 +7210,7 @@ async function installRuntimeDependencies() {
   }
 }
 function commandNeedsEmbeddings(command) {
-  return command === "create" || command === "search" || command === "update";
+  return command === "create" || command === "search" || command === "update" || command === "start" || command === "stop";
 }
 function needsRuntimeInstall() {
   return !existsSync(localTransformersPath());
@@ -7194,6 +7271,7 @@ async function ensureRoot(root) {
   await mkdir(root, { recursive: true });
   await mkdir(join(root, "data"), { recursive: true });
   await mkdir(join(root, "index"), { recursive: true });
+  await mkdir(join(root, "locks"), { recursive: true });
   const schemaPath = join(root, "schema.json");
   if (!existsSync(schemaPath) && existsSync(join(here, "schema.json"))) {
     await writeFile(schemaPath, await readFile(join(here, "schema.json"), "utf8"));
@@ -7230,6 +7308,33 @@ function issuePath(root, id) {
     throw new CliError(`Invalid issue id: ${id}`);
   }
   return join(root, "data", `${id}.json`);
+}
+function lockPath(root, id) {
+  const safeId = sanitizeId(id);
+  if (safeId !== id) {
+    throw new CliError(`Invalid issue id: ${id}`);
+  }
+  return join(root, "locks", `${id}.json`);
+}
+async function readLock(root, id) {
+  const path = lockPath(root, id);
+  if (!existsSync(path)) {
+    return null;
+  }
+  return JSON.parse(await readFile(path, "utf8"));
+}
+async function activeOrStaleLock(root, id) {
+  const lock = await readLock(root, id);
+  if (!lock) {
+    return { lock: null, active: false };
+  }
+  return {
+    lock,
+    active: Date.parse(lock.expiresAt) > Date.now()
+  };
+}
+function defaultAgent() {
+  return process.env.EXPONENTIAL_AGENT || process.env.USER || hostname() || "agent";
 }
 async function readEmbeddingIndex(root) {
   await ensureRoot(root);
@@ -7351,6 +7456,8 @@ Usage:
   bun create.ts --json '{"title":"Fix search"}'
   bun get.ts --id <id>
   bun update.ts --id <id> --json '{"status":"done"}'
+  bun start.ts --id <id> --agent <agent-name>
+  bun stop.ts --id <id> --json '{"status":"done"}'
   bun search.ts --query "retrieval ranking"
   bun delete.ts --id <id>
 

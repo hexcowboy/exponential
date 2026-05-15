@@ -3,8 +3,10 @@ node_modules/
 # Local issue state generated while developing this package.
 data/
 index/
+locks/
 issues/data/
 issues/index/
+issues/locks/
 
 # Runtime/model caches and local package-manager noise.
 .cache/

@@ -17,3 +17,6 @@ bun.lockb
 # Keep issue state commit-friendly:
 # - data/*.json
 # - index/embeddings.json
+
+# Ephemeral agent locks. These coordinate local work but should not be committed.
+locks/

@@ -8,7 +8,7 @@ const dist = join(here, "dist");
 await rm(dist, { recursive: true, force: true });
 await mkdir(dist, { recursive: true });
 
-const entrypoints = ["create", "get", "update", "search", "delete"];
+const entrypoints = ["create", "get", "update", "start", "stop", "search", "delete"];
 
 const result = await Bun.build({
   entrypoints: entrypoints.map((name) => join(here, `${name}.ts`)),
@@ -53,6 +53,9 @@ bun.lockb
 # Keep issue state commit-friendly:
 # - data/*.json
 # - index/embeddings.json
+
+# Ephemeral agent locks. These coordinate local work but should not be committed.
+locks/
 `
 );
 await writeFile(
