@@ -1,0 +1,19 @@
+# Local runtime dependencies installed on first RAG use.
+node_modules/
+
+# Local model/runtime caches that may be created by Transformers.js,
+# Hugging Face tooling, or future local-model workflows.
+.cache/
+.hf/
+.huggingface/
+models/
+
+# Local package-manager and runtime noise.
+bun.lock
+bun.lockb
+*.log
+.DS_Store
+
+# Keep issue state commit-friendly:
+# - data/*.json
+# - index/embeddings.json

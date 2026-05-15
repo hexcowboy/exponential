@@ -1,0 +1,19 @@
+node_modules/
+
+# Local issue state generated while developing this package.
+data/
+index/
+issues/data/
+issues/index/
+
+# Runtime/model caches and local package-manager noise.
+.cache/
+.hf/
+.huggingface/
+models/
+*.log
+.DS_Store
+
+# Build/tool caches.
+.tsbuildinfo
+coverage/
